@@ -8,6 +8,8 @@ interface AuthContextType {
   session: Session | null;
   signIn: (email: string, password: string) => Promise<{ error: any }>;
   signUp: (email: string, password: string, fullName: string) => Promise<{ error: any }>;
+  sendPasswordReset: (email: string) => Promise<{ error: any }>;
+  updatePassword: (password: string) => Promise<{ error: any }>;
   signOut: () => Promise<void>;
   isAdmin: boolean;
   loading: boolean;
@@ -23,37 +25,56 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const navigate = useNavigate();
 
   useEffect(() => {
-    // Set up auth state listener
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (event, session) => {
-        setSession(session);
-        setUser(session?.user ?? null);
-        
-        // Check admin status after state update
-        if (session?.user) {
-          setTimeout(async () => {
-            const { data } = await supabase
-              .from('user_roles')
-              .select('role')
-              .eq('user_id', session.user.id)
-              .eq('role', 'admin')
-              .maybeSingle();
-            setIsAdmin(!!data);
-          }, 0);
-        } else {
-          setIsAdmin(false);
-        }
+    let active = true;
+    let roleCheckId = 0;
+
+    const syncSession = (nextSession: Session | null) => {
+      const currentCheckId = ++roleCheckId;
+      setSession(nextSession);
+      setUser(nextSession?.user ?? null);
+
+      if (!nextSession?.user) {
+        setIsAdmin(false);
+        setLoading(false);
+        return;
       }
+
+      setIsAdmin(false);
+      setLoading(true);
+      window.setTimeout(() => {
+        void supabase
+          .from('user_roles')
+          .select('role')
+          .eq('user_id', nextSession.user.id)
+          .eq('role', 'admin')
+          .maybeSingle()
+          .then(({ data, error }) => {
+            if (!active || currentCheckId !== roleCheckId) return;
+            setIsAdmin(!error && data?.role === 'admin');
+            setLoading(false);
+          });
+      }, 0);
+    };
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (_event, nextSession) => syncSession(nextSession),
     );
 
-    // Check for existing session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
+    void supabase.auth.getSession().then(({ data: { session } }) => {
+      if (active) syncSession(session);
+    }).catch(() => {
+      if (!active) return;
+      setSession(null);
+      setUser(null);
+      setIsAdmin(false);
       setLoading(false);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      roleCheckId += 1;
+      subscription.unsubscribe();
+    };
   }, []);
 
   const signIn = async (email: string, password: string) => {
@@ -80,6 +101,18 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     return { error };
   };
 
+  const sendPasswordReset = async (email: string) => {
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/reset-password`,
+    });
+    return { error };
+  };
+
+  const updatePassword = async (password: string) => {
+    const { error } = await supabase.auth.updateUser({ password });
+    return { error };
+  };
+
   const signOut = async () => {
     await supabase.auth.signOut();
     setIsAdmin(false);
@@ -87,7 +120,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, session, signIn, signUp, signOut, isAdmin, loading }}>
+    <AuthContext.Provider value={{ user, session, signIn, signUp, sendPasswordReset, updatePassword, signOut, isAdmin, loading }}>
       {children}
     </AuthContext.Provider>
   );

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { LogOut, ShieldAlert } from "lucide-react";
@@ -19,14 +19,15 @@ import { useAuth } from "@/contexts/AuthContext";
 
 const AdminDashboard = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, isAdmin, signOut, loading } = useAuth();
 
   useEffect(() => {
     // Redirect to auth if not logged in
     if (!loading && !user) {
-      navigate("/auth");
+      navigate("/auth", { replace: true, state: { from: location.pathname } });
     }
-  }, [user, loading, navigate]);
+  }, [user, loading, navigate, location.pathname]);
 
   const handleLogout = async () => {
     await signOut();
@@ -34,7 +35,7 @@ const AdminDashboard = () => {
   };
 
   // Show loading state
-  if (loading) {
+  if (loading || !user) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <p className="text-muted-foreground">Loading...</p>
